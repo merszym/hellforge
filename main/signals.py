@@ -187,8 +187,8 @@ def create_gallery(sender, instance, created, **kwargs):
 def update_order(sender, instance, **kwargs):
     from main.models import Taxonomy
 
-    if instance.order != instance.order:
-        # this is because the order is set to a np.nan instance...
+    # no order: None (the upload), NaN (older uploads) or empty
+    if instance.order is None or instance.order != instance.order or not str(instance.order).strip():
 
         try:
             t = Taxonomy.objects.get(type="family_order")
