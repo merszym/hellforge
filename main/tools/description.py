@@ -186,7 +186,8 @@ def create_and_add_author(request):
     description = get_instance_from_string(request.POST.get("instance_y"))
 
     # For the author first get or create a Person
-    person, created = Person.objects.get_or_create(name=request.POST.get("person"))
+    # (the name without whitespace, as it is saved: otherwise a second contact with the same name)
+    person, created = Person.objects.get_or_create(name=(request.POST.get("person") or "").strip())
     author = Author(
         person=person,
         description=description,

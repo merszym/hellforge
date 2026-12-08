@@ -293,6 +293,14 @@ class Person(models.Model):
     def __str__(self):
         return self.name
 
+    def save(self, *args, **kwargs):
+        # without leading/trailing whitespace (e.g. 'Nikola Borovinić ' would be a second contact)
+        for field in ["name", "email", "orcid", "tags"]:
+            value = getattr(self, field)
+            if isinstance(value, str):
+                setattr(self, field, value.strip())
+        super().save(*args, **kwargs)
+
     def get_absolute_url(self):
         return reverse("main_person_list")
 

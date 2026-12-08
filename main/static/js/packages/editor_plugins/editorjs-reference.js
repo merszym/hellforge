@@ -100,7 +100,8 @@ class Reference {
                 type: "GET",
                 url: `${$('#reference-popup-get').attr('data-url')}?pk=${pk}&title=${text}`,
                 }).done(function(html){
-                    tag.html(html)
+                    // without the line breaks around the popup (template): they show as spaces inside the citation
+                    tag.html($.trim(html))
                 });
         });
      }
