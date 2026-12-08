@@ -1,0 +1,11 @@
+{% comment %}a contact in the list: click loads its form into the details (person_form.html){% endcomment %}
+<tr class="tr_click" id="trperson_{{person.pk}}" style="cursor: pointer;"
+    hx-get="{% url 'main_person_form' person.pk %}" hx-target="#person_detail_container">
+  <td>{{ person.name }}</td>
+  <td>{{ person.email }}</td>
+  <td>{% for aff in person.affiliation_junction.all %}
+      <strong>{{aff.position}}</strong>.{{aff.affiliation}}<br>
+      {% endfor %}
+  </td>
+  <td>{{ person.orcid }}</td>
+</tr>

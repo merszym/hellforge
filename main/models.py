@@ -251,24 +251,29 @@ class Author(models.Model):
         # return a meaningfull short name to project/Site
         description = self.description
         return_string = f"Authorship"
-        
+        # the object of the description (project, culture or site): content_object can be prefetched (the contact
+        # list), the reverse generic relations (description.site etc.) would be one query each
+        obj = description.content_object
+        of = lambda model: obj if obj is not None and obj._meta.model_name == model else None
+
         # first, get the project can be not assigned a project if its a note or a culture
-        n_projects = len(description.project.all())
+        projects = list(description.project.all())
+        n_projects = len(projects)
         if n_projects == 0:
             # project-description?
-            if project := description.project_project.first():
+            if project := of("project"):
                 return_string = f"{return_string} | {project.name} (Project Description)"
             # culture description?
-            if culture := description.culture.first():
+            if culture := of("culture"):
                 return_string = f"{return_string} | {culture.name} (Culture Description)"
             # site notes
-            if site := description.site.first():
+            if site := of("site"):
                 return_string = f"{return_string} | {site.name} (Site Notes)"
 
         elif n_projects == 1:
-            project = description.project.first()
+            project = projects[0]
             # its the description of a site
-            site = description.site.first()
+            site = of("site")
             return_string = f"{return_string} | {project.name} | {site.name} (Site Description)"
         
         else:

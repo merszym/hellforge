@@ -30,15 +30,7 @@
                       </thead>
                       <tbody>
                         {% for person in object_list %}
-                        <tr class="tr_click" id="trperson_{{person.pk}}">
-                          <td>{{ person.name }}</td>
-                          <td>{{ person.email }}</td>
-                          <td>{% for aff in person.affiliation_junction.all %}
-                              <strong>{{aff.position}}</strong>.{{aff.affiliation}}<br>
-                              {% endfor %}
-                          </td>
-                          <td>{{ person.orcid }}</td>
-                        </tr>
+                        {% include 'main/contact/person_row.html' %}
                         {% endfor %}
                       </tbody>
                   </table>
@@ -58,11 +50,9 @@
               {% endfor %}
             </datalist>
             <span id='panel_reload_trigger' style="display: none;" class="generic_reload" data-reload="person_detail_container"></span>
+            <!-- the form of the selected contact (loaded when its row is clicked) -->
             <div class="panel p-2" id="person_detail_container">
-              <!--Render all panels, but hide-->
-              {% for person in object_list %}
-              {% include 'main/contact/person_form.html' %}
-              {% endfor %}
+              <p class="text-gray m-2">Select a contact in the list.</p>
             </div>
         </div>
     </div>

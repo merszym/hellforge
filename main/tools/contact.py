@@ -23,8 +23,8 @@ class PersonListView(LoginRequiredMixin, ListView):
     template_name = "main/contact/person_list.html"
 
     def get_queryset(self):
-        # a fixed order (by name), the affiliations with one query
-        return Person.objects.order_by("name", "pk").prefetch_related("affiliation_junction__affiliation", "site", "author")
+        # a fixed order (by name), the affiliations with one query (the forms are loaded when a contact is selected)
+        return Person.objects.order_by("name", "pk").prefetch_related("affiliation_junction__affiliation")
 
     def get_context_data(self, **kwargs):
         context = super(PersonListView, self).get_context_data(**kwargs)
@@ -33,6 +33,25 @@ class PersonListView(LoginRequiredMixin, ListView):
         }
         context.update(extra_context)
         return context
+
+
+def person_query():
+    # the form of a contact: affiliations, sites and authorships (their name: project and site/culture of the description)
+    return Person.objects.prefetch_related(
+        "affiliation_junction__affiliation", "site", "author__description__project", "author__description__content_object",
+    )
+
+
+@login_required
+def person_form(request, pk):
+    """the form of a contact (loaded into the details of the list when its row is clicked)"""
+    return render(request, "main/contact/person_form.html", {"person": person_query().get(pk=pk)})
+
+
+@login_required
+def person_row(request, pk):
+    """the row of a contact in the list (after a change)"""
+    return render(request, "main/contact/person_row.html", {"person": person_query().get(pk=pk)})
 
 
 @login_required
@@ -63,7 +82,7 @@ def create_and_add_affiliation(request):
     AffiliationPersonJunction(person=person, affiliation=affiliation, position=position).save()
 
     ## return the updated form
-    return render(request, 'main/contact/person_form.html', {'person':person, 'display':True})
+    return render(request, 'main/contact/person_form.html', {'person': person_query().get(pk=person.pk)})
 
 
 @login_required
@@ -96,4 +115,6 @@ urlpatterns = [
         "affiliation_remove", remove_affiliation, name="main_contact_affiliation_remove"
     ),
     path("update", update_person, name="main_person_update"),
+    path("form/<int:pk>", person_form, name="main_person_form"),
+    path("row/<int:pk>", person_row, name="main_person_row"),
 ]

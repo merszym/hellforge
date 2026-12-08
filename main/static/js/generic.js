@@ -17,6 +17,9 @@ function reloadElement(element){
                 $(`#${element}`).replaceWith(update)
                 //in case its hidden by default
                 $(`#${element}`).show()
+                // the htmx-attributes of the new element (hx-post etc.): without, its forms are sent as normal
+                // forms (without the csrf-token) and its buttons do nothing
+                if(window.htmx && update.length){ update.each(function(){ htmx.process(this) }) }
             }
         });
     }
@@ -138,7 +141,12 @@ $('body').on('click', '.generic_xy', function(){
 $('body').on('click','.generic_delete', function(){
     var tohide = $(this).attr('data-hide')
     if (tohide == 'reload'){
-        location.reload()
+        // reload after the deletion (htmx): reloading right away can cancel the request; nothing if not confirmed
+        if(this.hasAttribute('hx-post')){
+            $(this).one('htmx:afterRequest', function(){ location.reload() })
+        } else {
+            location.reload()
+        }
     }
     else {
         $.each(tohide.split(','), function(i,val){
