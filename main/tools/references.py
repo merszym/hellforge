@@ -53,7 +53,11 @@ def render_single_citation(bibtex):
         return "Invalid DOI/BIBTEX", "Invalid"
 
 
-def write_bibliography(references):
+def write_bibliography(references, with_keys=False):
+    """
+    the reference list (chicago author-date) and the in-text citations {pk: citation} of the references (with bibtex).
+    with_keys: the entries as (pk, html), e.g. for the links of the in-text citations to the list
+    """
     if len(references) == 0:
         return [],{}
 
@@ -80,7 +84,11 @@ def write_bibliography(references):
             pass
 
     try:
-        return [str(item) for item in bibliography.bibliography()], short_dict
+        items = [str(item) for item in bibliography.bibliography()]
+        if with_keys:
+            # the keys are in the order of the rendered entries (reference_<pk>)
+            return [(int(str(key).rsplit("_", 1)[1]), item) for key, item in zip(bibliography.keys, items)], short_dict
+        return items, short_dict
     except (AttributeError, TypeError):
         return [],short_dict
         

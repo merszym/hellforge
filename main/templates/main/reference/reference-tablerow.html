@@ -1,5 +1,5 @@
 {% load format %}
-<tr>
+<tr {% if anchor %}id="reference-{{ref.pk}}"{% endif %}>
     <td id='reference_{{ref.pk}}_short'>{{ref.short}}</td>
     <td>
         <div class="p-2">

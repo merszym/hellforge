@@ -1,0 +1,9 @@
+{% extends 'main/print.html' %}
+{% comment %}all descriptions of a project in one document (one pdf: the fonts and styles once), each on new pages{% endcomment %}
+{% block body %}
+{% for body in bodies %}
+<div style="break-after: page;">{{body|safe}}</div>
+{% endfor %}
+<!-- the references of all descriptions -->
+{% include 'main/description/references.html' %}
+{% endblock %}

@@ -16,87 +16,85 @@ from django.contrib.auth.mixins import (
 from main.tools.generic import get_instance_from_string
 from django.shortcuts import render
 
+def pdf_url_fetcher(url):
+    """
+    the files of the printed html (images, stylesheets): /media/ and /static/ are read from disk instead of over http
+    (faster, and independent of the web-server). other urls as usual
+    """
+    import mimetypes
+    import os
+    from urllib.parse import urlparse, unquote
+    from django.conf import settings
+    from django.contrib.staticfiles import finders
+    from weasyprint import default_url_fetcher
+
+    path = unquote(urlparse(url).path)
+    local = None
+    media, static = "/" + settings.MEDIA_URL.strip("/") + "/", "/" + settings.STATIC_URL.strip("/") + "/"
+    if path.startswith(media):
+        local = os.path.join(settings.MEDIA_ROOT, path[len(media):])
+    elif path.startswith(static):
+        local = finders.find(path[len(static):]) or os.path.join(settings.STATIC_ROOT or "", path[len(static):])
+    if local and os.path.isfile(local):
+        with open(local, "rb") as file:
+            return {"string": file.read(), "mime_type": mimetypes.guess_type(local)[0], "redirected_url": url}
+    return default_url_fetcher(url)
+
+
+def write_pdf(request, html):
+    """the pdf of the html (weasyprint): images at 150 dpi, jpeg quality 85, only the used parts of the fonts"""
+    from weasyprint import HTML
+
+    buffer = io.BytesIO()
+    HTML(string=html, base_url=request.build_absolute_uri("/"), url_fetcher=pdf_url_fetcher).write_pdf(
+        buffer,
+        optimize_images=True,
+        uncompressed_pdf=False,
+        jpeg_quality=85,
+        dpi=150,
+        full_fonts=False,
+    )
+    buffer.seek(0)
+    return buffer
+
+
 def combine_pdf(request):
     """
-    from a project (pk), create the pdfs of all project-site descriptions.
-    Stream the resulting PDF as chunks while generating PDFs incrementally.
+    from a project, the pdf of all project-site descriptions: one html document (the descriptions one after
+    the other, each on new pages, and the references of all descriptions at the end), printed at once.
+    (the fonts and styles are in the pdf only once)
     """
-    from pypdf import PdfWriter
+    from django.template.loader import render_to_string
     from main.tools.projects import get_project
 
     project = get_project(request)
-    # get all descriptions that are part of the sites in the project
-    descriptions = [Description.objects.get(project=project, site=x) for x in Site.objects.filter(project=project)]
-    # filter the descriptions that are opted out
-    descriptions = [x for x in descriptions if x.exclude_from_print==False]
-    
-    def pdf_generator():
-        merger = PdfWriter()
+    # the descriptions of the sites in the project (without the ones that are opted out)
+    # (in the order of the sites, as before)
+    descriptions = [Description.objects.filter(project=project, site=site).first() for site in Site.objects.filter(project=project)]
+    descriptions = [x for x in descriptions if x is not None and not x.exclude_from_print]
+    bodies = [render_description(request, description.pk, tostring=True, body_only=True) for description in descriptions]
+    # the references of all descriptions: one list at the end
+    from main.models import Reference
+    reference_items, short_dict, remaining_references = bibliography(
+        Reference.objects.filter(description__in=[x.pk for x in descriptions]).distinct()
+    )
+    html = render_to_string("main/description/description-print-combined.html", {
+        "bodies": bodies, "reference_items": reference_items, "remaining_references": remaining_references,
+    })
 
-        for descr in descriptions:
-            # Generate each PDF on the fly
-            buffer = print_html(request, descr.pk, returnbuffer=True)  # Time-consuming function
-
-            # Append the generated PDF to the writer
-            merger.append(buffer)
-
-            # Write the current state of the merged PDF into a BytesIO object
-            temp_buffer = io.BytesIO()
-            merger.write(temp_buffer)
-            temp_buffer.seek(0)
-
-            # Yield the PDF content in chunks
-            chunk_size = 8192  # Define chunk size
-            while chunk := temp_buffer.read(chunk_size):
-                yield chunk
-
-        # Close the writer after all PDFs are merged
-        merger.close()
-
-    # Create a meaningful file-name
-    filename = str(project.name).lower().replace(" ","_")
-    # Create and return the StreamingHttpResponse
-    response = StreamingHttpResponse(
-        pdf_generator(),
+    filename = str(project.name).lower().replace(" ", "_")
+    return FileResponse(
+        write_pdf(request, html),
         content_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="hellforge-{filename}.pdf"'},
     )
-    response['Content-Disposition'] = f'attachment; filename="hellforge-{filename}.pdf"'
-    return response
 
-    
-    
+
 def print_html(request, pk, returnbuffer=False):
-    #print a description using weasyprint. 
-    #get the html as string first, then print with weasyprint
-    from weasyprint import HTML, CSS
-    from django.conf import settings
-
-    # get the required html
-    html = render_description(request, pk, tostring=True)
-
-    #get the required css
-    if settings.DEBUG:
-        style = CSS(str(settings.BASE_DIR) +  '/main/static/css/spectre.css')
-    else:
-        style = CSS(settings.STATIC_ROOT +  'css/spectre.css')
-
-    #and write it to buffer
-    buffer = io.BytesIO()
-
-    HTML(string=html,base_url=request.build_absolute_uri()).write_pdf(
-        buffer, 
-        stylesheets=[style], 
-        optimize_images=True,
-        uncompressed_pdf=False,
-        jpeg_quality=100,
-        dpi=150,
-        full_fonts=False
-    )
-    buffer.seek(0)
-
+    """the pdf of a description (weasyprint)"""
+    buffer = write_pdf(request, render_description(request, pk, tostring=True))
     if returnbuffer:
         return buffer
-
     return FileResponse(
         buffer,
         content_type="application/pdf",
@@ -197,7 +195,11 @@ def create_and_add_author(request):
     return JsonResponse({"status": True})
 
 
-def render_references(html_doc, short_dict):
+def render_references(html_doc, short_dict, linked=()):
+    """
+    the in-text citations (<reference-tag id=pk>): the citation of the reference, a link to its entry in the
+    reference list (#reference-<pk>) for the references in the list (linked)
+    """
     from bs4 import BeautifulSoup
 
     soup = BeautifulSoup(html_doc, 'html.parser')
@@ -206,8 +208,18 @@ def render_references(html_doc, short_dict):
             ref = short_dict[int(tag.get('id'))]
             ref = ref.replace("(","").replace(")","")
             tag.string.replace_with(str(ref))
-        except (KeyError, AttributeError):
+        except (KeyError, AttributeError, ValueError):
             pass
+        try:
+            pk = int(tag.get('id'))
+        except (TypeError, ValueError):
+            continue
+        if pk in linked:
+            link = soup.new_tag("a", href=f"#reference-{pk}")
+            link["class"] = "reference-link"
+            for child in list(tag.contents):
+                link.append(child.extract())
+            tag.append(link)
     # image suptitles are also only present in the placeholder
     for img in soup.find_all("div", class_="image-tool__caption"):
         img.string = img.get("data-placeholder")
@@ -216,26 +228,35 @@ def render_references(html_doc, short_dict):
     return str(soup)
 
 
-def render_description(request, pk, tostring=False):
+def bibliography(references):
+    """
+    the reference list of the references (queryset): (the rendered references [(pk, html)] (sorted),
+    {pk: in-text citation}, the references without bibtex or rendered html)
+    """
     from main.tools.references import write_bibliography
+
+    # the references with bibtex or already parsed HTML
+    parsed_references = references.filter(parsedHTML__isnull=False)
+    bibtex_references = references.filter(bibtex__isnull=False).exclude(bibtex__exact="").filter(parsedHTML__exact="")
+    remaining_references = references.exclude(id__in=parsed_references.values_list('id', flat=True)).exclude(id__in=bibtex_references.values_list('id', flat=True))
+    reference_items, short_dict = write_bibliography(bibtex_references, with_keys=True)
+
+    # update the short_dict with the inlineParse
+    short_dict.update({
+        ref.pk: ref.parsedInline for ref in bibtex_references
+    })
+    reference_items.extend([(x.pk, x.parsedHTML) for x in parsed_references])
+    reference_items.sort(key=lambda item: item[1])
+    return reference_items, short_dict, remaining_references
+
+
+# Get description json for detail views in editor.js
+def render_description(request, pk, tostring=False, body_only=False):
     from pyeditorjs import EditorJsParser
 
     origin = request.GET.get("origin", None)
     description = Description.objects.get(pk=int(pk))
-    # get all references
-    references = description.ref.all()
-    # get all the references with bibtex or already parsed HTML
-    parsed_references = references.filter(parsedHTML__isnull=False)
-    bibtex_references = references.filter(bibtex__isnull=False).exclude(bibtex__exact="").filter(parsedHTML__exact="")
-    remaining_references = references.exclude(id__in=parsed_references.values_list('id', flat=True)).exclude(id__in=bibtex_references.values_list('id', flat=True))
-    reference_items, short_dict = write_bibliography(bibtex_references)
-
-    #update the short_dict with the inlineParse
-    short_dict.update({
-        ref.pk:ref.parsedInline for ref in bibtex_references
-    })
-    reference_items.extend([x.parsedHTML for x in parsed_references])
-    reference_items.sort()
+    reference_items, short_dict, remaining_references = bibliography(description.ref.all())
 
     #Render the html in backend instead of frontend, required for pdf-export
     try:
@@ -244,7 +265,9 @@ def render_description(request, pk, tostring=False):
         html = parser.html(sanitize=False)
 
         #replace the reference-tags and do some manual cleanup, because this is not done by the HTMLParser 
-        html2 = render_references(html, short_dict)
+        # (the citations link to the entries of the reference list)
+        linked = {pk for pk, item in reference_items} | set(remaining_references.values_list("pk", flat=True))
+        html2 = render_references(html, short_dict, linked)
 
     except TypeError: # description.content == null
         html2 = ""
@@ -269,7 +292,10 @@ def render_description(request, pk, tostring=False):
     if tostring:
         # this is for printing only
         from django.template.loader import render_to_string
-        context.update({"print":True})
+        context.update({"print": True})
+        if body_only:  # without the page around it and the references (the combined pdf of a project)
+            context["base_template"] = "main/description/print-body.html"
+            context["hide_references"] = True
         return render_to_string("main/description/description_render.html", context)
 
     return render(request, "main/description/description_render.html", context)
