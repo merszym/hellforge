@@ -22,6 +22,10 @@ class PersonListView(LoginRequiredMixin, ListView):
     model = Person
     template_name = "main/contact/person_list.html"
 
+    def get_queryset(self):
+        # a fixed order (by name), the affiliations with one query
+        return Person.objects.order_by("name", "pk").prefetch_related("affiliation_junction__affiliation", "site", "author")
+
     def get_context_data(self, **kwargs):
         context = super(PersonListView, self).get_context_data(**kwargs)
         extra_context = {

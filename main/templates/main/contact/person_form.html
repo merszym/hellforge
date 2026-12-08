@@ -12,7 +12,9 @@
       <i class="icon icon-delete"></i>
     </button>
 
-    <form method="POST" enctype="multipart/form-data" id="formdata_{{person.pk}}">
+    <!-- autocomplete off: after a reload, the browser would restore changed values by their position on the page,
+         i.e. into the forms of other persons if the list changed -->
+    <form method="POST" enctype="multipart/form-data" id="formdata_{{person.pk}}" autocomplete="off">
       {% csrf_token %}
       <div class="form-group">
         <label class="form-label" for="name_{{person.pk}}">Name</label>
@@ -33,9 +35,11 @@
 
     <div>
       <h6>Add Affiliation</h6>
-      <form method="POST"
+      <!-- the response is the whole form of the person: it replaces the form (outerHTML, not nested inside it) -->
+      <form method="POST" autocomplete="off"
         hx-post="{% url 'main_contact_affiliation_add' %}"
         hx-target="#person_form_{{person.pk}}"
+        hx-swap="outerHTML"
       >
         <input type="hidden" name="instance_x" value="person_{{person.pk}}"/>
         <div class="form-group">
