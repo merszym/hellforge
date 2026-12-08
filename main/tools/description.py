@@ -5,6 +5,7 @@ from django.urls import path
 from django.views.generic import UpdateView
 from django.views.decorators.csrf import csrf_exempt
 import json
+import re
 import io
 from django.urls import reverse
 from django.contrib.auth.decorators import (
@@ -72,12 +73,13 @@ def combine_pdf(request):
     # (in the order of the sites, as before)
     descriptions = [Description.objects.filter(project=project, site=site).first() for site in Site.objects.filter(project=project)]
     descriptions = [x for x in descriptions if x is not None and not x.exclude_from_print]
-    bodies = [render_description(request, description.pk, tostring=True, body_only=True) for description in descriptions]
-    # the references of all descriptions: one list at the end
+    # the references of all descriptions: one list at the end (the a/b/c of the same citations: over all of them)
     from main.models import Reference
-    reference_items, short_dict, remaining_references = bibliography(
-        Reference.objects.filter(description__in=[x.pk for x in descriptions]).distinct()
-    )
+    references = Reference.objects.filter(description__in=[x.pk for x in descriptions]).distinct()
+    items, cites, rest = bibliography(references, suffixes={})
+    suffixes = year_suffixes(items, cites)
+    reference_items, short_dict, remaining_references = bibliography(references, suffixes)
+    bodies = [render_description(request, description.pk, tostring=True, body_only=True, suffixes=suffixes) for description in descriptions]
     html = render_to_string("main/description/description-print-combined.html", {
         "bodies": bodies, "reference_items": reference_items, "remaining_references": remaining_references,
     })
@@ -228,35 +230,65 @@ def render_references(html_doc, short_dict, linked=()):
     return str(soup)
 
 
-def bibliography(references):
+def year_suffixes(reference_items, short_dict):
+    """
+    author-date: references with the same citation (e.g. 'Arrighi et al. 2020') get a/b/c after the year, in the
+    order of the reference list. returns {pk: suffix}
+    """
+    groups = {}
+    for pk, item in reference_items:
+        if short_dict.get(pk):
+            groups.setdefault(short_dict[pk], []).append(pk)
+    return {pk: "abcdefghijklmnopqrstuvwxyz"[i] for pks in groups.values() if len(pks) > 1 for i, pk in enumerate(pks[:26])}
+
+
+def add_suffix(text, suffix, last=True):
+    """the year (four digits) of a citation (the last one) or of a reference-list entry (the first one) with the suffix"""
+    years = list(re.finditer(r"(?<!\d)(\d{4})(?![\d])", text))
+    if not years or not suffix:
+        return text
+    year = years[-1] if last else years[0]
+    return text[:year.end()] + suffix + text[year.end():]
+
+
+def bibliography(references, suffixes=None):
     """
     the reference list of the references (queryset): (the rendered references [(pk, html)] (sorted),
-    {pk: in-text citation}, the references without bibtex or rendered html)
+    {pk: in-text citation}, the references without bibtex or rendered html).
+    the same citation for several references: a/b/c after the year (in the citations and the list). suffixes: given
+    (the combined pdf: of all its references), else of these references
     """
     from main.tools.references import write_bibliography
 
-    # the references with bibtex or already parsed HTML
-    parsed_references = references.filter(parsedHTML__isnull=False)
+    # the references with bibtex or already parsed HTML (an empty parsedHTML: not parsed)
+    parsed_references = references.filter(parsedHTML__isnull=False).exclude(parsedHTML__exact="")
     bibtex_references = references.filter(bibtex__isnull=False).exclude(bibtex__exact="").filter(parsedHTML__exact="")
     remaining_references = references.exclude(id__in=parsed_references.values_list('id', flat=True)).exclude(id__in=bibtex_references.values_list('id', flat=True))
     reference_items, short_dict = write_bibliography(bibtex_references, with_keys=True)
 
-    # update the short_dict with the inlineParse
+    # the in-text citations: the stored citation of every reference that has one (all references with a rendered
+    # citation, not only the ones without parsedHTML; as on the webpage)
     short_dict.update({
-        ref.pk: ref.parsedInline for ref in bibtex_references
+        ref.pk: ref.parsedInline for ref in references if ref.parsedInline
     })
     reference_items.extend([(x.pk, x.parsedHTML) for x in parsed_references])
     reference_items.sort(key=lambda item: item[1])
+
+    # the same citation for different references: 2020a, 2020b (citations and list entries)
+    if suffixes is None:
+        suffixes = year_suffixes(reference_items, short_dict)
+    short_dict = {pk: add_suffix(cite, suffixes.get(pk)) for pk, cite in short_dict.items()}
+    reference_items = [(pk, add_suffix(item, suffixes.get(pk), last=False)) for pk, item in reference_items]
     return reference_items, short_dict, remaining_references
 
 
 # Get description json for detail views in editor.js
-def render_description(request, pk, tostring=False, body_only=False):
+def render_description(request, pk, tostring=False, body_only=False, suffixes=None):
     from pyeditorjs import EditorJsParser
 
     origin = request.GET.get("origin", None)
     description = Description.objects.get(pk=int(pk))
-    reference_items, short_dict, remaining_references = bibliography(description.ref.all())
+    reference_items, short_dict, remaining_references = bibliography(description.ref.all(), suffixes)
 
     #Render the html in backend instead of frontend, required for pdf-export
     try:
